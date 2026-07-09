@@ -31,16 +31,18 @@ app.use(express.static(path.join(__dirname, "public")));
 
 const connectToDatabase = async () => {
   try {
-    await mongoose.connect(process.env.MONGO_URI, {
+    const mongoUri = process.env.MONGO_URI;
+    console.log("🔌 Attempting to connect to MongoDB...");
+    console.log("📍 Connection string starts with:", mongoUri?.substring(0, 30) + "...");
+    
+    await mongoose.connect(mongoUri, {
       serverSelectionTimeoutMS: 20000,
       socketTimeoutMS: 45000,
     });
-    console.log("✅ Connected to MongoDB Atlas");
+    console.log("✅ Connected to MongoDB successfully!");
   } catch (error) {
-    console.warn(
-      "⚠️ Atlas connection failed. The app will continue without a live database connection.",
-      error.message
-    );
+    console.error("❌ MongoDB connection failed:", error.message);
+    console.warn("⚠️ The app will continue, but database operations may fail.");
   }
 };
 
@@ -66,6 +68,11 @@ app.get("/", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
 
+// Health check endpoint
+app.get("/api/health", (req, res) => {
+  res.json({ status: "ok", message: "Server is running" });
+});
+
 app.post("/api/auth/register", async (req, res) => {
   try {
     const { name, email, password } = req.body;
@@ -83,8 +90,13 @@ app.post("/api/auth/register", async (req, res) => {
 
     const token = jwt.sign({ id: user._id, email: user.email }, JWT_SECRET, { expiresIn: "1d" });
 
-    res.status(201).json({ message: "Account created successfully", token, user: { id: user._id, name: user.name, email: user.email, role: user.role } });
+    res.status(201).json({ 
+      message: "Account created successfully", 
+      token, 
+      user: { id: user._id, name: user.name, email: user.email, role: user.role } 
+    });
   } catch (error) {
+    console.error("Registration error:", error);
     res.status(500).json({ message: "Registration failed", error: error.message });
   }
 });
@@ -126,8 +138,13 @@ app.post("/api/auth/login", async (req, res) => {
     }
 
     const token = jwt.sign({ id: user._id, email: user.email }, JWT_SECRET, { expiresIn: "1d" });
-    res.json({ message: "Login successful", token, user: { id: user._id, name: user.name, email: user.email, role: user.role } });
+    res.json({ 
+      message: "Login successful", 
+      token, 
+      user: { id: user._id, name: user.name, email: user.email, role: user.role } 
+    });
   } catch (error) {
+    console.error("Login error:", error);
     res.status(500).json({ message: "Login failed", error: error.message });
   }
 });
@@ -141,46 +158,66 @@ app.get("/api/auth/me", authenticateToken, async (req, res) => {
   }
 });
 
+// Public seed endpoint - no authentication required
 app.get("/api/seed", async (req, res) => {
   try {
+    console.log("🌱 Starting database seed...");
+    
     const existingGuard = await User.findOne({ email: "guard@example.com" });
     if (!existingGuard) {
       const hashedPassword = await bcrypt.hash("123456", 10);
       await User.create({ name: "Guard One", email: "guard@example.com", password: hashedPassword, role: "guard" });
+      console.log("✅ Created Guard One");
     }
 
     const existingEmployee = await User.findOne({ email: "employee@example.com" });
     if (!existingEmployee) {
       const hashedPassword = await bcrypt.hash("123456", 10);
       await User.create({ name: "Employee One", email: "employee@example.com", password: hashedPassword, role: "employee" });
+      console.log("✅ Created Employee One");
     }
 
     const emp1 = await Employee.findOne({ email: "aarav@company.com" });
     if (!emp1) {
       await Employee.create({ name: "Aarav Sharma", department: "IT", email: "aarav@company.com" });
+      console.log("✅ Created Aarav Sharma");
     }
 
     const emp2 = await Employee.findOne({ email: "priya@company.com" });
     if (!emp2) {
       await Employee.create({ name: "Priya Verma", department: "HR", email: "priya@company.com" });
+      console.log("✅ Created Priya Verma");
     }
 
     const emp3 = await Employee.findOne({ email: "rajesh@company.com" });
     if (!emp3) {
       await Employee.create({ name: "Rajesh Kumar", department: "Finance", email: "rajesh@company.com" });
+      console.log("✅ Created Rajesh Kumar");
     }
 
-    res.json({ message: "Seed data ready" });
+    // Verify employees were created
+    const allEmployees = await Employee.find();
+    console.log(`📊 Total employees in database: ${allEmployees.length}`);
+    
+    res.json({ 
+      message: "Seed data ready", 
+      employeesCreated: allEmployees.length,
+      employees: allEmployees 
+    });
   } catch (error) {
+    console.error("Seeding error:", error);
     res.status(500).json({ message: "Seeding failed", error: error.message });
   }
 });
 
 app.get("/api/employees", authenticateToken, async (req, res) => {
   try {
+    console.log("📋 Fetching employees...");
     const employees = await Employee.find();
+    console.log(`✅ Found ${employees.length} employees`);
     res.json(employees);
   } catch (error) {
+    console.error("Error fetching employees:", error);
     res.status(500).json({ message: "Unable to fetch employees", error: error.message });
   }
 });
@@ -190,6 +227,7 @@ app.get("/api/visitors", authenticateToken, async (req, res) => {
     const visitors = await Visitor.find().populate("host", "name department email").sort({ createdAt: -1 });
     res.json(visitors);
   } catch (error) {
+    console.error("Error fetching visitors:", error);
     res.status(500).json({ message: "Unable to fetch visitor passes", error: error.message });
   }
 });
@@ -201,12 +239,20 @@ app.post("/api/visitors", authenticateToken, async (req, res) => {
       return res.status(400).json({ message: "Visitor name, phone and host are required" });
     }
 
-    const visitor = await Visitor.create({ visitorName, visitorPhone, host: hostId, purpose, expectedEntryTime, status: "Pending" });
+    const visitor = await Visitor.create({ 
+      visitorName, 
+      visitorPhone, 
+      host: hostId, 
+      purpose, 
+      expectedEntryTime, 
+      status: "Pending" 
+    });
     const populatedVisitor = await visitor.populate("host", "name department email");
 
     io.to(hostId.toString()).emit("visitor-request", populatedVisitor);
     res.status(201).json(populatedVisitor);
   } catch (error) {
+    console.error("Error creating visitor:", error);
     res.status(500).json({ message: "Unable to register visitor", error: error.message });
   }
 });
@@ -228,6 +274,7 @@ app.put("/api/visitors/:id/approve", authenticateToken, async (req, res) => {
 
     res.json(populatedVisitor);
   } catch (error) {
+    console.error("Error approving visitor:", error);
     res.status(500).json({ message: "Unable to approve visitor", error: error.message });
   }
 });
@@ -249,29 +296,35 @@ app.put("/api/visitors/:id/reject", authenticateToken, async (req, res) => {
 
     res.json(populatedVisitor);
   } catch (error) {
+    console.error("Error rejecting visitor:", error);
     res.status(500).json({ message: "Unable to reject visitor", error: error.message });
   }
 });
 
 io.on("connection", (socket) => {
+  console.log("🔌 Socket connected:", socket.id);
+  
   socket.on("join-host-room", ({ hostId }) => {
     if (hostId) {
       socket.join(hostId.toString());
+      console.log(`✅ Socket ${socket.id} joined room ${hostId}`);
     }
   });
 
   socket.on("disconnect", () => {
-    // Clients leave automatically.
+    console.log("❌ Socket disconnected:", socket.id);
   });
 });
 
 connectToDatabase()
   .then(() => {
     server.listen(PORT, () => {
-      console.log(`Server running on port ${PORT}`);
+      console.log(`🚀 Server running on port ${PORT}`);
+      console.log(`📍 API Base: http://localhost:${PORT}`);
     });
   })
   .catch((err) => {
-    console.error("Database connection failed", err);
+    console.error("❌ Failed to start server:", err);
     process.exit(1);
   });
+
